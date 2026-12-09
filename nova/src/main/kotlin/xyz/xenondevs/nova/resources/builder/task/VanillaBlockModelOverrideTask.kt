@@ -16,6 +16,7 @@ import xyz.xenondevs.nova.resources.builder.data.ItemModelDefinition
 import xyz.xenondevs.nova.resources.builder.layout.block.BackingStateCategory
 import xyz.xenondevs.nova.resources.builder.layout.block.BlockModelLayout
 import xyz.xenondevs.nova.resources.builder.layout.block.BlockSelectorScope
+import xyz.xenondevs.nova.resources.builder.model.DisplayEntityModelAnalyzer
 import xyz.xenondevs.nova.resources.builder.model.Model
 import xyz.xenondevs.nova.resources.builder.model.ModelBuilder
 import xyz.xenondevs.nova.resources.lookup.ResourceLookups
@@ -29,15 +30,17 @@ import xyz.xenondevs.nova.world.block.state.model.DisplayEntityBlockModelProvide
  * Hides selected vanilla block state models and displays them using entities.
  */
 class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : PackTask {
-    
+
     override val stage = BuildStage.POST_WORLD
     override val runsAfter = setOf(BlockModelTask::class)
-    override val runsBefore = setOf(BlockStateContent.Write::class, ModelContent.Write::class, ItemModelContent.Write::class)
-    
+    override val runsBefore =
+        setOf(BlockStateContent.Write::class, ModelContent.Write::class, ItemModelContent.Write::class)
+
     private val blockStateContent by builder.getBuildDataLazily<BlockStateContent>()
     private val modelContent by builder.getBuildDataLazily<ModelContent>()
     private val itemModelContent by builder.getBuildDataLazily<ItemModelContent>()
-    
+    private val resolveTextureOpacity by lazy { DisplayEntityModelAnalyzer.createOpacityResolver(builder) }
+
     override suspend fun run() {
         ResourceLookups.vanillaBlockModel = buildMap {
             for ([blockType, states] in findStatesToHide()) {
@@ -55,7 +58,7 @@ class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : 
             }
         }
     }
-    
+
     /**
      * Finds all block states that were requested to be hidden.
      */
@@ -83,7 +86,7 @@ class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : 
             }
         }
     }
-    
+
     /**
      * Expands partial variants of [blockType] to exact states and retains multipart cases.
      */
@@ -93,7 +96,7 @@ class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : 
             builder.logger.warn("Cannot hide models of ${blockType.key.asString()}: missing block state definition")
             return null
         }
-        
+
         val variants = LinkedHashMap<BlockStateDefinition.Variant, List<BlockStateDefinition.Model>>()
         for (state in blockType.nmsBlock.stateDefinition.possibleStates) {
             val properties = state.toPropertyStringMap()
@@ -108,7 +111,7 @@ class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : 
         }
         return definition.copy(variants = variants)
     }
-    
+
     /**
      * Creates matching [DisplayEntityBlockModelProvider]s for [selectedModels].
      */
@@ -125,26 +128,39 @@ class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : 
                     rotateY(-variant.y.toDouble(), variant.uvLock)
             }
         }.reduceOrNull { builder, other -> builder.add(other) }
-        val models = if (modelBuilder != null) {
+        val builtEntries = if (modelBuilder != null) {
             val displayBuilder = if (variants.size > 1 || variants.first().uvLock)
                 ModelBuilder(modelBuilder.build(modelContent))
             else modelBuilder
-            displayBuilder.buildDisplayEntity(modelContent).map { [model, transform] ->
-                val modelId = modelContent.getOrPutGenerated(model)
-                modelContent.rememberUsage(modelId)
-                val itemId = itemModelContent.getOrPutGenerated(ItemModelDefinition(ItemModel.Default(modelId)))
-                DisplayEntityBlockModelData.Model(itemId, Matrix4f(transform))
-            }
+            displayBuilder.buildDisplayEntity(modelContent)
         } else []
-        DisplayEntityBlockModelProvider(DisplayEntityBlockModelData(
-            waterlogged = state.properties["waterlogged"] == "true",
-            models = models,
-            colliderProvider = provider(state.toBlockData()),
-            extraColliders = [],
-            extraHitboxes = []
-        ))
+        val models = builtEntries.map { [model, transform] ->
+            val modelId = modelContent.getOrPutGenerated(model)
+            modelContent.rememberUsage(modelId)
+            val itemId = itemModelContent.getOrPutGenerated(ItemModelDefinition(ItemModel.Default(modelId)))
+            val bounds = DisplayEntityModelAnalyzer.computeBounds(model, transform, modelContent::get)
+            DisplayEntityBlockModelData.Model(
+                itemId,
+                Matrix4f(transform),
+                withinUnitBlock = bounds.withinUnitBlock,
+                cullingWidth = bounds.cullingWidth,
+                cullingHeight = bounds.cullingHeight
+            )
+        }
+        val opaqueCube =
+            DisplayEntityModelAnalyzer.isOpaqueFullCube(builtEntries, modelContent::get, resolveTextureOpacity)
+        DisplayEntityBlockModelProvider(
+            DisplayEntityBlockModelData(
+                waterlogged = state.properties["waterlogged"] == "true",
+                models = models,
+                colliderProvider = provider(state.toBlockData()),
+                extraColliders = [],
+                extraHitboxes = [],
+                opaqueCube = opaqueCube
+            )
+        )
     }
-    
+
     /**
      * Writes empty models for [states] while preserving the other models in [definition].
      */
@@ -157,12 +173,13 @@ class VanillaBlockModelOverrideTask(private val builder: ResourcePackBuilder) : 
         for ((properties) in states) {
             // TODO: Make particles invisible & move server-side
             val parent = definition.getModels(properties).firstOrNull()?.firstOrNull()?.model
-            val hiddenModel = BlockStateDefinition.Model(modelContent.getOrPutGenerated(Model(parent = parent, elements = [])))
+            val hiddenModel =
+                BlockStateDefinition.Model(modelContent.getOrPutGenerated(Model(parent = parent, elements = [])))
             modelContent.rememberUsage(hiddenModel.model)
             variants[BlockStateDefinition.Variant(properties)] = [hiddenModel]
         }
         blockStateContent[ResourcePath.of(ResourceType.BlockStateDefinition, blockType.key)] =
             definition.copy(variants = variants)
     }
-    
+
 }

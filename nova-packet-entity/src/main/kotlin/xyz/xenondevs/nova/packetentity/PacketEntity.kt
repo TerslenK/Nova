@@ -14,32 +14,32 @@ import java.util.*
  * @param M the metadata API type for this entity.
  */
 sealed interface PacketEntityNode<M : EntityMetadata> {
-    
+
     /**
      * The entity id used in packets for this entity.
      */
     val id: Int
-    
+
     /**
      * The UUID used in packets for this entity.
      */
     val uuid: UUID
-    
+
     /**
      * The mutable metadata of this entity.
      */
     val metadata: M
-    
+
     /**
      * The mutable equipment of this node.
      */
     val equipment: PacketEntityEquipment
-    
+
     /**
      * The direct passengers mounted on this entity.
      */
     val passengers: List<PacketEntityNode<*>>
-    
+
 }
 
 /**
@@ -59,47 +59,54 @@ sealed interface PacketEntityNode<M : EntityMetadata> {
  * @param M the metadata API type for this entity.
  */
 sealed interface PacketEntity<M : EntityMetadata> : PacketEntityNode<M> {
-    
+
     /**
      * The visibility of this entity.
      */
     val visibility: PacketEntityVisibility
-    
+
+    /**
+     * Whether this entity participates in server-side section occlusion culling.
+     *
+     * Only applies to entities with [PacketEntityVisibility.STANDARD].
+     */
+    val occlusionCulled: Boolean
+
     /**
      * Handlers that are called on the main thread whenever this entity becomes visible to a player.
      */
     val spawnHandlers: MutableList<(Player) -> Unit>
-    
+
     /**
      * Handlers that are called on the main thread whenever this entity stops being visible to a player.
      */
     val despawnHandlers: MutableList<(Player) -> Unit>
-    
+
     /**
      * Handlers that are called on the main thread when a player attacks this entity (left click).
      */
     val attackHandlers: MutableList<AttackDsl.() -> Unit>
-    
+
     /**
      * Handlers that are called on the player's Netty event-loop thread when they attack this entity (left click).
      */
     val attackAsyncHandlers: MutableList<(ServerboundAttackPacketEvent) -> Unit>
-    
+
     /**
      * Handlers that are called on the player's Netty event-loop thread when they pick this entity (middle click).
      */
     val pickAsyncHandlers: MutableList<(ServerboundPickItemFromEntityPacketEvent) -> Unit>
-    
+
     /**
      * Handlers that are called on the main thread when a player interacts with this entity (right click).
      */
     val interactHandlers: MutableList<InteractDsl.() -> InteractionResult>
-    
+
     /**
      * Handlers that are called on the player's Netty event-loop thread when they interact with this entity (right click).
      */
     val interactAsyncHandlers: MutableList<(ServerboundInteractPacketEvent) -> Unit>
-    
+
     /**
      * The entity location.
      *
@@ -107,7 +114,7 @@ sealed interface PacketEntity<M : EntityMetadata> : PacketEntityNode<M> {
      * between worlds; changing the world of this location after spawning is invalid.
      */
     var location: Location
-    
+
     /**
      * The optional whitelist of players that may see this entity.
      *
@@ -115,24 +122,24 @@ sealed interface PacketEntity<M : EntityMetadata> : PacketEntityNode<M> {
      * render distance. A non-null set restricts visibility to the listed player UUIDs.
      */
     var viewerWhitelist: Set<UUID>?
-    
+
     /**
      * The set of players that must not see this entity.
      *
      * The blacklist is applied after [viewerWhitelist], so a UUID in both sets is hidden.
      */
     var viewerBlacklist: Set<UUID>
-    
+
     /**
      * Spawns the entity, making it visible for players.
      */
     fun spawn()
-    
+
     /**
      * Despawns the entity, making it invisible to players.
      */
     fun despawn()
-    
+
     /**
      * Updates [location] by applying [modifyLocation] to a clone of the current location.
      *
@@ -143,7 +150,7 @@ sealed interface PacketEntity<M : EntityMetadata> : PacketEntityNode<M> {
      * ```
      */
     fun teleport(modifyLocation: Location.() -> Unit)
-    
+
 }
 
 /**
@@ -153,11 +160,11 @@ enum class PacketEntityVisibility(
     internal val range: IntRange,
     internal val cellShift: Int
 ) {
-    
+
     /** Visible in all 16x16x16-block chunk sections within the player's packet-entity render distance. */
     STANDARD(0..MAX_PACKET_ENTITY_RENDER_DISTANCE, 4),
-    
+
     /** Visible in the same and adjacent 2x2x2-block cells. */
     NEAR(0..1, 1)
-    
+
 }

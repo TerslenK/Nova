@@ -18,19 +18,20 @@ import xyz.xenondevs.nova.world.block.HitboxCuboid
 import xyz.xenondevs.nova.world.block.state.model.DisplayEntityBlockModelData
 
 internal object DisplayEntityBlockModelDataSerializer : KSerializer<DisplayEntityBlockModelData> {
-    
+
     private val modelsSerializer = ListSerializer(DisplayEntityBlockModelData.Model.serializer())
     private val collidersSerializer = ListSerializer(ColliderCube.serializer())
     private val hitboxesSerializer = ListSerializer(HitboxCuboid.serializer())
-    
+
     override val descriptor = buildClassSerialDescriptor("xyz.xenondevs.nova.DisplayEntityBlockModelData") {
         element<Boolean>("waterlogged")
         element<List<DisplayEntityBlockModelData.Model>>("models")
         element("collider", BlockStateSerializer.descriptor)
         element<List<ColliderCube>>("extra_colliders", isOptional = true)
         element<List<HitboxCuboid>>("extra_hitboxes", isOptional = true)
+        element<Boolean>("opaque_cube", isOptional = true)
     }
-    
+
     override fun serialize(encoder: Encoder, value: DisplayEntityBlockModelData) {
         encoder.encodeStructure(descriptor) {
             encodeSerializableElement(descriptor, 0, Boolean.serializer(), value.waterlogged)
@@ -38,9 +39,10 @@ internal object DisplayEntityBlockModelDataSerializer : KSerializer<DisplayEntit
             encodeSerializableElement(descriptor, 2, BlockStateSerializer, value.collider.nmsBlockState)
             encodeSerializableElement(descriptor, 3, collidersSerializer, value.extraColliders)
             encodeSerializableElement(descriptor, 4, hitboxesSerializer, value.extraHitboxes)
+            encodeSerializableElement(descriptor, 5, Boolean.serializer(), value.opaqueCube)
         }
     }
-    
+
     override fun deserialize(decoder: Decoder): DisplayEntityBlockModelData {
         return decoder.decodeStructure(descriptor) {
             var waterlogged: Boolean? = null
@@ -48,7 +50,8 @@ internal object DisplayEntityBlockModelDataSerializer : KSerializer<DisplayEntit
             var collider: BlockState? = null
             var extraColliders = emptyList<ColliderCube>()
             var extraHitboxes: List<HitboxCuboid>? = null
-            
+            var opaqueCube = false
+
             while (true) {
                 when (decodeElementIndex(descriptor)) {
                     0 -> waterlogged = decodeSerializableElement(descriptor, 0, Boolean.serializer())
@@ -56,18 +59,20 @@ internal object DisplayEntityBlockModelDataSerializer : KSerializer<DisplayEntit
                     2 -> collider = decodeSerializableElement(descriptor, 2, BlockStateSerializer)
                     3 -> extraColliders = decodeSerializableElement(descriptor, 3, collidersSerializer)
                     4 -> extraHitboxes = decodeSerializableElement(descriptor, 4, hitboxesSerializer)
+                    5 -> opaqueCube = decodeSerializableElement(descriptor, 5, Boolean.serializer())
                     else -> break
                 }
             }
-            
+
             DisplayEntityBlockModelData(
                 requireNotNull(waterlogged) { "Missing 'waterlogged' field" },
                 requireNotNull(models) { "Missing 'models' field" },
                 provider(requireNotNull(collider) { "Missing 'collider' field" }.bukkitBlockData),
                 extraColliders,
-                extraHitboxes ?: extraColliders.map(HitboxCuboid::fromCollider)
+                extraHitboxes ?: extraColliders.map(HitboxCuboid::fromCollider),
+                opaqueCube
             )
         }
     }
-    
+
 }

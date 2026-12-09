@@ -49,6 +49,10 @@ resource_pack:
     # Whether Nova should assume japanese glyph variants for char size calculation.
     # If the players on your server are expected to have "Japanese Glyph Variants" in Minecraft's font settings enabled, you should set this to true.
     japanese_glyph_variants: false
+    # Whether provably invisible faces (zero-area, exact duplicate coplanar, and buried opaque faces)
+    # should be stripped from custom and generated block/item models during resource pack generation.
+    # Changing this value automatically triggers a resource pack rebuild on restart.
+    model_face_culling: true
     # A list of backing state categories that should not be used for custom blocks.
     # Custom blocks may fall back to an entity-backed model, which can worsen performance.
     # Possible values: "note_block", "mushroom_block", "leaves", "tripwire_unattached", "tripwire_attached"
@@ -156,6 +160,15 @@ performance:
   block_break_effects: true
   # Whether legacy conversion for Nova item stacks is enabled.
   item_stack_legacy_conversion: true
+  # Server-side occlusion culling settings for packet entities and entity-backed blocks.
+  culling:
+    # Whether 16x16x16 section-level wall and cave occlusion culling is enabled for packet entities.
+    section_occlusion: true
+    # Radius (in 16x16x16 sections) around the player that is always visible regardless of section occlusion.
+    # 0 means only the player's own section is unconditionally visible.
+    always_visible_radius: 0
+    # Whether entity-backed blocks surrounded on all 6 sides by opaque full-cube blocks skip spawning their display entities.
+    buried_blocks: true
 
 # If metric prefixes should be used to display energy and fluids (e.g. kJ, MJ, GJ or B, kB, MB)
 use_metric_prefixes: false

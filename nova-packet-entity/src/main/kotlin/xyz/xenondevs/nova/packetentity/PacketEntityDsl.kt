@@ -24,10 +24,10 @@ import java.util.*
  */
 @PacketEntityDslMarker
 sealed interface AttackDsl {
-    
+
     /** The player that attacked the packet entity. */
     val player: Player
-    
+
 }
 
 /**
@@ -35,18 +35,18 @@ sealed interface AttackDsl {
  */
 @PacketEntityDslMarker
 sealed interface InteractDsl {
-    
+
     /** The player that interacted with the packet entity. */
     val player: Player
-    
+
     /** The hand used to interact with the packet entity. */
     val hand: EquipmentSlot
-    
+
     /**
      * The interaction position sent by the client, relative to the interacted entity's position,
      */
     val interactLocation: Vector3dc
-    
+
 }
 
 /**
@@ -54,10 +54,10 @@ sealed interface InteractDsl {
  */
 @PacketEntityDslMarker
 sealed interface SpawnDsl {
-    
+
     /** The player that can now see the packet entity. */
     val viewer: Player
-    
+
 }
 
 /**
@@ -65,10 +65,10 @@ sealed interface SpawnDsl {
  */
 @PacketEntityDslMarker
 sealed interface DespawnDsl {
-    
+
     /** The player that can no longer see the packet entity. */
     val viewer: Player
-    
+
 }
 
 /**
@@ -91,14 +91,22 @@ sealed interface DespawnDsl {
  */
 @PacketEntityDslMarker
 sealed interface PacketEntityDsl<M : EntityMetadataDsl> {
-    
+
     /**
      * The visibility of this entity.
      *
      * Defaults to [PacketEntityVisibility.STANDARD].
      */
     var visibility: PacketEntityVisibility
-    
+
+    /**
+     * Whether this entity participates in server-side section occlusion culling.
+     *
+     * Defaults to `true`. Set to `false` for entities that must remain visible even when their
+     * chunk section is occluded by solid blocks (e.g. giant models anchored inside terrain).
+     */
+    var occlusionCulled: Boolean
+
     /**
      * Whether location changes emit movement packets.
      *
@@ -106,7 +114,7 @@ sealed interface PacketEntityDsl<M : EntityMetadataDsl> {
      * such as a packet entity mounted as a passenger of a real entity.
      */
     var sendMovementPackets: Boolean
-    
+
     /**
      * The entity location.
      *
@@ -117,7 +125,7 @@ sealed interface PacketEntityDsl<M : EntityMetadataDsl> {
      * ```
      */
     val location: DslProperty<Location>
-    
+
     /**
      * The entity's equipment slots.
      *
@@ -126,7 +134,7 @@ sealed interface PacketEntityDsl<M : EntityMetadataDsl> {
      * ```
      */
     val equipment: EquipmentDslProperty
-    
+
     /**
      * The entity's attributes.
      * 
@@ -136,73 +144,73 @@ sealed interface PacketEntityDsl<M : EntityMetadataDsl> {
      * ```
      */
     val attributes: AttributesDslProperty
-    
+
     /**
      * Optional whitelist of players that may see this entity.
      *
      * `null` means all players may see it. A non-null set restricts visibility to the listed UUIDs.
      */
     val viewerWhitelist: DslProperty<Set<UUID>?>
-    
+
     /**
      * Blacklist of players that must not see this entity.
      *
      * Defaults to an empty set. The blacklist takes precedence over [viewerWhitelist].
      */
     val viewerBlacklist: DslProperty<Set<UUID>>
-    
+
     /**
      * Configures equipment using named equipment slots.
      */
     fun equipment(equipment: EquipmentDsl.() -> Unit)
-    
+
     /**
      * Configures entity metadata.
      */
     fun metadata(metadata: M.() -> Unit)
-    
+
     /**
      * Adds passenger packet entities to this entity.
      *
      * Passengers are tied to this packet entity and are spawned and despawned with it.
      */
     fun passengers(passengers: PacketEntityPassengersDsl.() -> Unit)
-    
+
     /**
      * Registers a handler called when this entity becomes visible to a player.
      */
     fun onSpawn(handler: SpawnDsl.() -> Unit)
-    
+
     /**
      * Registers a handler called when this entity stops being visible to a player.
      */
     fun onDespawn(handler: DespawnDsl.() -> Unit)
-    
+
     /**
      * Registers a handler called on the main server thread when a player attacks this entity (left click).
      */
     fun onAttack(handler: AttackDsl.() -> Unit)
-    
+
     /**
      * Registers a handler called on the player's Netty event-loop thread when they attack this entity (left click).
      */
     fun onAttackAsync(handler: (ServerboundAttackPacketEvent) -> Unit)
-    
+
     /**
      * Registers a handler called on the player's Netty event-loop thread when they pick this entity (middle click).
      */
     fun onPickAsync(handler: (ServerboundPickItemFromEntityPacketEvent) -> Unit)
-    
+
     /**
      * Registers a handler called on the main server thread when a player interacts with this entity (right click).
      */
     fun onInteract(handler: InteractDsl.() -> InteractionResult)
-    
+
     /**
      * Registers a handler called on the player's Netty event-loop thread when they interact with this entity (right click).
      */
     fun onInteractAsync(handler: (ServerboundInteractPacketEvent) -> Unit)
-    
+
 }
 
 /**
@@ -214,7 +222,7 @@ sealed interface PacketEntityDsl<M : EntityMetadataDsl> {
  */
 @PacketEntityDslMarker
 sealed interface PassengerPacketEntityDsl<M : EntityMetadataDsl> {
-    
+
     /**
      * The entity's attributes.
      *
@@ -224,7 +232,7 @@ sealed interface PassengerPacketEntityDsl<M : EntityMetadataDsl> {
      * ```
      */
     val attributes: AttributesDslProperty
-    
+
     /**
      * The entity's equipment slots.
      *
@@ -233,48 +241,48 @@ sealed interface PassengerPacketEntityDsl<M : EntityMetadataDsl> {
      * ```
      */
     val equipment: EquipmentDslProperty
-    
+
     /**
      * Configures equipment using named equipment slots.
      */
     fun equipment(equipment: EquipmentDsl.() -> Unit)
-    
+
     /**
      * Configures entity metadata.
      */
     fun metadata(metadata: M.() -> Unit)
-    
+
     /**
      * Adds nested passenger packet entities to this passenger.
      */
     fun passengers(passengers: PacketEntityPassengersDsl.() -> Unit)
-    
+
     /**
      * Registers a handler called on the main server thread when a player attacks this passenger (left click).
      */
     fun onAttack(handler: AttackDsl.() -> Unit)
-    
+
     /**
      * Registers a handler called on the player's Netty event-loop thread when they attack this passenger (left click).
      */
     fun onAttackAsync(handler: (ServerboundAttackPacketEvent) -> Unit)
-    
+
     /**
      * Registers a handler called on the player's Netty event-loop thread when they pick this passenger (middle click).
      */
     fun onPickAsync(handler: (ServerboundPickItemFromEntityPacketEvent) -> Unit)
-    
+
     /**
      * Registers a handler called on the main server thread when a player interacts with this passenger (right click).
      */
     fun onInteract(handler: InteractDsl.() -> InteractionResult)
-    
+
     /**
      * Registers a handler called on the player's Netty event-loop thread when they interact with this
      * passenger (right click).
      */
     fun onInteractAsync(handler: (ServerboundInteractPacketEvent) -> Unit)
-    
+
 }
 
 @DslMarker
