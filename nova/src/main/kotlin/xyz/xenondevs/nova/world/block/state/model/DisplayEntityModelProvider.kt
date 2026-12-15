@@ -395,9 +395,28 @@ internal class DisplayEntityBlockModelProvider(val info: DisplayEntityBlockModel
         data.brightnessOverride = brightness
         data.itemStack = model.itemStack
         data.transform = model.blockDisplayTransform()
-        val [cullingWidth, cullingHeight] = model.resolveCullingDimensions()
-        data.width = cullingWidth
-        data.height = cullingHeight
+        if (DisplayEntityModelProviderManager.tightBoundsEnabled) {
+            val [cullingWidth, cullingHeight] = model.resolveCullingDimensions()
+            data.width = cullingWidth
+            data.height = cullingHeight
+        } else {
+            data.width = 0f
+            data.height = 0f
+        }
+    }
+
+    internal fun updateCullingBounds(displays: List<PacketItemDisplay>, tightBounds: Boolean) {
+        for (i in info.models.indices) {
+            val display = displays.getOrNull(i) ?: continue
+            if (tightBounds) {
+                val [cullingWidth, cullingHeight] = info.models[i].resolveCullingDimensions()
+                display.metadata.width = cullingWidth
+                display.metadata.height = cullingHeight
+            } else {
+                display.metadata.width = 0f
+                display.metadata.height = 0f
+            }
+        }
     }
 
 }

@@ -28,6 +28,9 @@ internal object OcclusionCulling {
     @Volatile
     private var buriedBlocksOverride: Boolean? = null
 
+    @Volatile
+    private var tightBoundsOverride: Boolean? = null
+
     val sectionOcclusionEnabled: Boolean
         get() = sectionOcclusionOverride ?: sectionOcclusionConfig.get()
 
@@ -36,6 +39,9 @@ internal object OcclusionCulling {
 
     val buriedBlocksEnabled: Boolean
         get() = buriedBlocksOverride ?: buriedBlocksConfig.get()
+
+    val tightBoundsEnabled: Boolean
+        get() = tightBoundsOverride ?: true
 
     @InternalInit(
         stage = POST_WORLD,
@@ -58,6 +64,7 @@ internal object OcclusionCulling {
 
         configurePacketEntityCulling(currentPacketEntityConfig(), ::isOpaqueOccluder)
         DisplayEntityModelProviderManager.setBuriedCullingEnabled(buriedBlocksEnabled)
+        DisplayEntityModelProviderManager.setTightBoundsEnabled(tightBoundsEnabled)
     }
 
     fun toggleSectionOcclusion(): Boolean {
@@ -72,6 +79,12 @@ internal object OcclusionCulling {
         return next
     }
 
+    fun toggleTightBounds(): Boolean {
+        val next = !tightBoundsEnabled
+        setTightBounds(next)
+        return next
+    }
+
     fun setSectionOcclusion(enabled: Boolean) {
         sectionOcclusionOverride = enabled
         applySectionCullingConfig()
@@ -82,11 +95,18 @@ internal object OcclusionCulling {
         DisplayEntityModelProviderManager.setBuriedCullingEnabled(enabled)
     }
 
+    fun setTightBounds(enabled: Boolean) {
+        tightBoundsOverride = enabled
+        DisplayEntityModelProviderManager.setTightBoundsEnabled(enabled)
+    }
+
     fun resetOverrides() {
         sectionOcclusionOverride = null
         buriedBlocksOverride = null
+        tightBoundsOverride = null
         applySectionCullingConfig()
         DisplayEntityModelProviderManager.setBuriedCullingEnabled(buriedBlocksEnabled)
+        DisplayEntityModelProviderManager.setTightBoundsEnabled(tightBoundsEnabled)
     }
 
     fun isOpaqueOccluder(state: BlockState): Boolean {

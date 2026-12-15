@@ -2,17 +2,26 @@
 
 package xyz.xenondevs.nova.world.block.state.model
 
+import io.papermc.paper.event.player.AsyncChatEvent
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.format.NamedTextColor
+import net.kyori.adventure.text.format.TextDecoration
+import net.kyori.adventure.text.serializer.plain.PlainTextComponentSerializer
+import net.kyori.adventure.title.Title
 import net.minecraft.core.BlockPos
 import net.minecraft.world.level.block.Block
 import net.minecraft.world.level.block.state.BlockState
 import org.bukkit.Bukkit
 import org.bukkit.GameMode
 import org.bukkit.Location
+import org.bukkit.SoundCategory
 import org.bukkit.World
 import org.bukkit.block.BlockType
 import org.bukkit.entity.Player
+import org.bukkit.event.EventHandler
+import org.bukkit.event.EventPriority
+import org.bukkit.event.Listener
+import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.inventory.ItemType
 import org.bukkit.scheduler.BukkitTask
 import org.joml.Matrix4f
@@ -22,29 +31,40 @@ import xyz.xenondevs.nova.packetentity.getPacketEntityCullingStats
 import xyz.xenondevs.nova.packetentity.packetItemDisplay
 import xyz.xenondevs.nova.packetentity.transform
 import xyz.xenondevs.nova.util.nmsBlockState
+import xyz.xenondevs.nova.util.registerEvents
+import xyz.xenondevs.nova.util.runTask
 import xyz.xenondevs.nova.util.runTaskLater
 import xyz.xenondevs.nova.util.serverLevel
+import xyz.xenondevs.nova.util.unregisterEvents
+import java.time.Duration
 import java.util.*
 import kotlin.math.roundToInt
 
 /**
  * Automated in-game benchmark macro for comparing server/client culling stats with
- * section occlusion and buried display-block culling toggled ON vs OFF.
+ * stock 0x0 bounds, tight bounds, section occlusion, and buried display-block culling.
  */
-internal object CullingBenchmark {
+internal object CullingBenchmark : Listener {
 
     private const val PHASE_SETTLE_TICKS = 60L
-    private const val PHASE_HOLD_TICKS = 20L
+
+    private enum class ViewMode {
+        BEHIND_WALL,
+        DIRECT,
+        LOOKING_AWAY
+    }
 
     private data class PhaseSpec(
         val name: String,
+        val tightBounds: Boolean,
         val sectionOcclusion: Boolean,
         val buriedBlocks: Boolean,
-        val behindWall: Boolean
+        val viewMode: ViewMode
     )
 
     private data class PhaseResult(
         val spec: PhaseSpec,
+        var clientFps: Int? = null,
         val visibleSections: Int,
         val culledSections: Int,
         val totalSections: Int,
@@ -57,33 +77,83 @@ internal object CullingBenchmark {
         val bypassed: Boolean
     )
 
+    private class PendingFps(
+        val player: Player,
+        val arena: Arena,
+        val index: Int,
+        val results: MutableList<PhaseResult>,
+        val currentResult: PhaseResult
+    )
+
     private class Arena(
         val world: World,
         val originalBlocks: LinkedHashMap<BlockPos, BlockState>,
         val syntheticEntities: MutableList<PacketItemDisplay>,
         val behindWallView: Location,
         val directView: Location,
+        val lookingAwayView: Location,
         val returnLocation: Location,
         val label: String,
         val cubeSize: Int
     )
 
     private val PHASES = listOf(
-        PhaseSpec("Baseline (Off/Off, Behind Wall)", sectionOcclusion = false, buriedBlocks = false, behindWall = true),
         PhaseSpec(
-            "Section Only (On/Off, Behind Wall)",
+            "Stock 0x0 (Behind Wall)",
+            tightBounds = false,
+            sectionOcclusion = false,
+            buriedBlocks = false,
+            viewMode = ViewMode.BEHIND_WALL
+        ),
+        PhaseSpec(
+            "Stock 0x0 (Direct View)",
+            tightBounds = false,
+            sectionOcclusion = false,
+            buriedBlocks = false,
+            viewMode = ViewMode.DIRECT
+        ),
+        PhaseSpec(
+            "Stock 0x0 (Looking Away)",
+            tightBounds = false,
+            sectionOcclusion = false,
+            buriedBlocks = false,
+            viewMode = ViewMode.LOOKING_AWAY
+        ),
+        PhaseSpec(
+            "Tight AABB (Looking Away)",
+            tightBounds = true,
+            sectionOcclusion = false,
+            buriedBlocks = false,
+            viewMode = ViewMode.LOOKING_AWAY
+        ),
+        PhaseSpec(
+            "Tight AABB (Behind Wall)",
+            tightBounds = true,
+            sectionOcclusion = false,
+            buriedBlocks = false,
+            viewMode = ViewMode.BEHIND_WALL
+        ),
+        PhaseSpec(
+            "Tight + Section (Behind Wall)",
+            tightBounds = true,
             sectionOcclusion = true,
             buriedBlocks = false,
-            behindWall = true
+            viewMode = ViewMode.BEHIND_WALL
         ),
         PhaseSpec(
-            "Buried Only (Off/On, Direct View)",
+            "Tight + Buried (Direct View)",
+            tightBounds = true,
             sectionOcclusion = false,
             buriedBlocks = true,
-            behindWall = false
+            viewMode = ViewMode.DIRECT
         ),
-        PhaseSpec("Both On (On/On, Behind Wall)", sectionOcclusion = true, buriedBlocks = true, behindWall = true),
-        PhaseSpec("Both On (On/On, Direct View)", sectionOcclusion = true, buriedBlocks = true, behindWall = false)
+        PhaseSpec(
+            "All On (Direct View)",
+            tightBounds = true,
+            sectionOcclusion = true,
+            buriedBlocks = true,
+            viewMode = ViewMode.DIRECT
+        )
     )
 
     private var activeArena: Arena? = null
@@ -91,6 +161,11 @@ internal object CullingBenchmark {
     private var scheduledTasks = ArrayList<BukkitTask>()
     private var savedSectionOverride: Boolean? = null
     private var savedBuriedOverride: Boolean? = null
+    private var savedTightBoundsOverride: Boolean? = null
+    private var listenerRegistered = false
+
+    @Volatile
+    private var pendingFps: PendingFps? = null
 
     fun start(player: Player, blockType: BlockType?, size: Int) {
         if (runningPlayerId != null) {
@@ -122,11 +197,14 @@ internal object CullingBenchmark {
         runningPlayerId = player.uniqueId
         savedSectionOverride = OcclusionCulling.sectionOcclusionEnabled
         savedBuriedOverride = OcclusionCulling.buriedBlocksEnabled
+        savedTightBoundsOverride = OcclusionCulling.tightBoundsEnabled
+        pendingFps = null
+        ensureListenerRegistered()
 
         val totalBlocks = clampedSize * clampedSize * clampedSize
         player.sendMessage(
             Component.text(
-                "Starting culling benchmark: ${arena.label} (${clampedSize}x${clampedSize}x${clampedSize} = $totalBlocks targets, ${PHASES.size} phases, ~${PHASES.size * (PHASE_SETTLE_TICKS + PHASE_HOLD_TICKS) / 20}s). Open F3 to record FPS & E: per phase.",
+                "Starting culling benchmark: ${arena.label} (${clampedSize}x${clampedSize}x${clampedSize} = $totalBlocks targets, ${PHASES.size} phases, ~3s settle each + interactive FPS prompt). Open F3 before starting.",
                 NamedTextColor.GOLD
             )
         )
@@ -141,6 +219,11 @@ internal object CullingBenchmark {
             return
         }
         cancelTasks()
+        pendingFps = null
+        ensureListenerUnregistered()
+        if (player.isOnline) {
+            player.clearTitle()
+        }
         restoreOverrides()
         runningPlayerId = null
         player.sendMessage(
@@ -154,6 +237,11 @@ internal object CullingBenchmark {
     fun cleanup(player: Player, silent: Boolean = false) {
         if (runningPlayerId != null) {
             cancelTasks()
+            pendingFps = null
+            ensureListenerUnregistered()
+            if (player.isOnline) {
+                player.clearTitle()
+            }
             restoreOverrides()
             runningPlayerId = null
         }
@@ -284,6 +372,7 @@ internal object CullingBenchmark {
         // Both viewpoints face +X (yaw = -90, pitch = 0) straight toward the target cube.
         val behindWallView = Location(world, viewerBaseX + 8.5, baseY + 1.0, baseZ + 8.5, -90f, 0f)
         val directView = Location(world, midBaseX + 10.5, baseY + 1.0, baseZ + 8.5, -90f, 0f)
+        val lookingAwayView = Location(world, midBaseX + 10.5, baseY + 1.0, baseZ + 8.5, 90f, 0f)
 
         return Arena(
             world = world,
@@ -291,15 +380,68 @@ internal object CullingBenchmark {
             syntheticEntities = syntheticEntities,
             behindWallView = behindWallView,
             directView = directView,
+            lookingAwayView = lookingAwayView,
             returnLocation = returnLoc,
             label = label,
             cubeSize = size
         )
     }
 
+    fun submitFps(player: Player, fps: Int?) {
+        val pending = pendingFps
+        if (pending == null || pending.player.uniqueId != player.uniqueId) {
+            player.sendMessage(
+                Component.text("Benchmark is not currently waiting for an FPS input.", NamedTextColor.GRAY)
+            )
+            return
+        }
+        recordFpsAndAdvance(pending, fps)
+    }
+
+    @EventHandler(priority = EventPriority.LOWEST)
+    fun onChat(event: AsyncChatEvent) {
+        val pending = pendingFps ?: return
+        if (event.player.uniqueId != pending.player.uniqueId)
+            return
+
+        val text = PlainTextComponentSerializer.plainText().serialize(event.message()).trim()
+        if (text.equals("skip", ignoreCase = true)) {
+            event.isCancelled = true
+            runTask { recordFpsAndAdvance(pending, null) }
+            return
+        }
+
+        val fps = text.toIntOrNull()?.takeIf { it >= 0 }
+        if (fps != null) {
+            event.isCancelled = true
+            runTask { recordFpsAndAdvance(pending, fps) }
+        } else {
+            runTask {
+                if (pendingFps === pending && event.player.isOnline) {
+                    event.player.sendActionBar(
+                        Component.text("Type an integer FPS (or 'skip') to continue benchmark", NamedTextColor.RED)
+                    )
+                }
+            }
+        }
+    }
+
+    @EventHandler
+    fun onQuit(event: PlayerQuitEvent) {
+        if (event.player.uniqueId != runningPlayerId)
+            return
+        cancelTasks()
+        pendingFps = null
+        ensureListenerUnregistered()
+        restoreOverrides()
+        runningPlayerId = null
+    }
+
     private fun runPhase(player: Player, arena: Arena, index: Int, results: MutableList<PhaseResult>) {
         if (runningPlayerId != player.uniqueId || !player.isOnline) {
             cancelTasks()
+            pendingFps = null
+            ensureListenerUnregistered()
             restoreOverrides()
             runningPlayerId = null
             return
@@ -311,16 +453,34 @@ internal object CullingBenchmark {
         }
 
         val spec = PHASES[index]
+        OcclusionCulling.setTightBounds(spec.tightBounds)
         OcclusionCulling.setSectionOcclusion(spec.sectionOcclusion)
         OcclusionCulling.setBuriedBlocks(spec.buriedBlocks)
-        player.teleport(if (spec.behindWall) arena.behindWallView else arena.directView)
+        val boxSize = if (spec.tightBounds) 1.05f else 0f
+        for (entity in arena.syntheticEntities) {
+            entity.metadata.width = boxSize
+            entity.metadata.height = boxSize
+        }
+        val viewLocation = when (spec.viewMode) {
+            ViewMode.BEHIND_WALL -> arena.behindWallView
+            ViewMode.DIRECT -> arena.directView
+            ViewMode.LOOKING_AWAY -> arena.lookingAwayView
+        }
+        player.clearTitle()
+        player.teleport(viewLocation)
 
-        val banner = Component.text(
-            "[${index + 1}/${PHASES.size}] ${spec.name} — hold still (check F3 FPS & E:)",
-            NamedTextColor.AQUA
+        player.sendMessage(
+            Component.text(
+                "[${index + 1}/${PHASES.size}] ${spec.name} — settling (3s)... hold still",
+                NamedTextColor.AQUA
+            )
         )
-        player.sendMessage(banner)
-        player.sendActionBar(banner)
+        player.sendActionBar(
+            Component.text(
+                "[${index + 1}/${PHASES.size}] Settling (3s)... hold still",
+                NamedTextColor.AQUA
+            )
+        )
 
         scheduledTasks += runTaskLater(PHASE_SETTLE_TICKS) {
             if (runningPlayerId != player.uniqueId || !player.isOnline)
@@ -343,39 +503,83 @@ internal object CullingBenchmark {
                 mspt = mspt,
                 bypassed = playerStats?.occlusionBypassed ?: false
             )
-            results += result
 
-            player.sendMessage(
-                Component.text(
-                    "  -> sections: ${result.visibleSections} vis / ${result.culledSections} culled | " +
-                            "entities: ${result.visibleCulledEntities} vis / ${result.hiddenCulledEntities} hidden | " +
-                            "display blocks: ${result.activeDisplayBlocks} active / ${result.buriedDisplayBlocks} buried | " +
-                            "MSPT: ${formatMspt(result.mspt)}",
-                    NamedTextColor.GRAY
+            val pending = PendingFps(player, arena, index, results, result)
+            pendingFps = pending
+
+            player.playSound(player.location, "minecraft:block.note_block.pling", SoundCategory.MASTER, 1f, 1.5f)
+            player.showTitle(
+                Title.title(
+                    Component.text("TYPE FPS (${index + 1}/${PHASES.size})", NamedTextColor.GREEN, TextDecoration.BOLD),
+                    Component.text("${spec.name} — type number in chat (or 'skip')", NamedTextColor.YELLOW),
+                    Title.Times.times(Duration.ZERO, Duration.ofSeconds(30), Duration.ofMillis(500))
                 )
             )
 
-            scheduledTasks += runTaskLater(PHASE_HOLD_TICKS) {
-                runPhase(player, arena, index + 1, results)
-            }
+            player.sendMessage(
+                Component.text(
+                    "  -> Settled! Type your F3 FPS in chat (or 'skip'; fallback: /nova debug culling bench fps <num>).",
+                    NamedTextColor.GRAY
+                )
+            )
         }
+    }
+
+    private fun recordFpsAndAdvance(pending: PendingFps, fps: Int?) {
+        if (pendingFps !== pending || runningPlayerId != pending.player.uniqueId)
+            return
+        pendingFps = null
+
+        val player = pending.player
+        if (!player.isOnline) {
+            cancelTasks()
+            ensureListenerUnregistered()
+            restoreOverrides()
+            runningPlayerId = null
+            return
+        }
+
+        val result = pending.currentResult
+        result.clientFps = fps
+        pending.results += result
+
+        player.clearTitle()
+        player.playSound(player.location, "minecraft:ui.button.click", SoundCategory.MASTER, 0.8f, 1.2f)
+
+        val fpsLabel = fps?.let { "$it fps" } ?: "skipped"
+        player.sendMessage(
+            Component.text(
+                "  [${pending.index + 1}/${PHASES.size}] ${result.spec.name}: $fpsLabel | " +
+                        "ent ${result.visibleCulledEntities}v/${result.hiddenCulledEntities}h | " +
+                        "blk ${result.activeDisplayBlocks}a/${result.buriedDisplayBlocks}b | " +
+                        "sec ${result.visibleSections}v/${result.culledSections}c | " +
+                        "${formatMspt(result.mspt)}ms",
+                NamedTextColor.AQUA
+            )
+        )
+
+        runPhase(player, pending.arena, pending.index + 1, pending.results)
     }
 
     private fun finish(player: Player, arena: Arena, results: List<PhaseResult>) {
         cancelTasks()
+        pendingFps = null
+        ensureListenerUnregistered()
         restoreOverrides()
         runningPlayerId = null
 
         val totalTargets = arena.cubeSize * arena.cubeSize * arena.cubeSize
         val md = buildString {
             appendLine("=== Nova Culling Benchmark Summary (${arena.label}, ${arena.cubeSize}^3 = $totalTargets, radius=${OcclusionCulling.alwaysVisibleRadius}) ===")
-            appendLine("| Phase | Vis/Culled Sections | Vis/Hidden Entities | Active/Buried Display Blocks | Avg MSPT |")
-            appendLine("| --- | --- | --- | --- | --- |")
+            appendLine("| Phase | Bounds | Client FPS | Vis/Culled Sections | Vis/Hidden Entities | Active/Buried Display Blocks | Avg MSPT |")
+            appendLine("| --- | --- | --- | --- | --- | --- | --- |")
             for (r in results) {
                 val secCol =
                     if (r.bypassed) "${r.visibleSections} (bypassed)" else "${r.visibleSections} / ${r.culledSections}"
+                val boundsCol = if (r.spec.tightBounds) "tight" else "0x0"
+                val fpsCol = r.clientFps?.toString() ?: "-"
                 appendLine(
-                    "| ${r.spec.name} | $secCol | ${r.visibleCulledEntities} / ${r.hiddenCulledEntities} | " +
+                    "| ${r.spec.name} | $boundsCol | $fpsCol | $secCol | ${r.visibleCulledEntities} / ${r.hiddenCulledEntities} | " +
                             "${r.activeDisplayBlocks} / ${r.buriedDisplayBlocks} (of ${r.totalDisplayBlocks}) | ${
                                 formatMspt(
                                     r.mspt
@@ -384,8 +588,16 @@ internal object CullingBenchmark {
                 )
             }
         }
-
         LOGGER.info("\n$md")
+
+        player.playSound(player.location, "minecraft:entity.player.levelup", SoundCategory.MASTER, 1f, 1.2f)
+        player.showTitle(
+            Title.title(
+                Component.text("BENCHMARK COMPLETE", NamedTextColor.GOLD, TextDecoration.BOLD),
+                Component.text("Markdown table logged to server console", NamedTextColor.GRAY),
+                Title.Times.times(Duration.ZERO, Duration.ofSeconds(3), Duration.ofMillis(500))
+            )
+        )
 
         player.sendMessage(
             Component.text(
@@ -394,13 +606,15 @@ internal object CullingBenchmark {
             )
         )
         for (r in results) {
+            val fpsText = r.clientFps?.let { "$it fps, " } ?: ""
             player.sendMessage(
                 Component.text(
                     "• ${r.spec.name}: ",
                     NamedTextColor.WHITE
                 ).append(
                     Component.text(
-                        "ent ${r.visibleCulledEntities}v/${r.hiddenCulledEntities}h, " +
+                        fpsText +
+                                "ent ${r.visibleCulledEntities}v/${r.hiddenCulledEntities}h, " +
                                 "blk ${r.activeDisplayBlocks}a/${r.buriedDisplayBlocks}b, " +
                                 "sec ${r.visibleSections}v/${r.culledSections}c, " +
                                 "${formatMspt(r.mspt)}ms",
@@ -417,6 +631,20 @@ internal object CullingBenchmark {
         )
     }
 
+    private fun ensureListenerRegistered() {
+        if (!listenerRegistered) {
+            registerEvents()
+            listenerRegistered = true
+        }
+    }
+
+    private fun ensureListenerUnregistered() {
+        if (listenerRegistered) {
+            unregisterEvents()
+            listenerRegistered = false
+        }
+    }
+
     private fun cancelTasks() {
         scheduledTasks.forEach(BukkitTask::cancel)
         scheduledTasks.clear()
@@ -425,11 +653,14 @@ internal object CullingBenchmark {
     private fun restoreOverrides() {
         val sec = savedSectionOverride
         val bur = savedBuriedOverride
+        val tight = savedTightBoundsOverride
         savedSectionOverride = null
         savedBuriedOverride = null
-        if (sec != null && bur != null) {
+        savedTightBoundsOverride = null
+        if (sec != null && bur != null && tight != null) {
             OcclusionCulling.setSectionOcclusion(sec)
             OcclusionCulling.setBuriedBlocks(bur)
+            OcclusionCulling.setTightBounds(tight)
         } else {
             OcclusionCulling.resetOverrides()
         }

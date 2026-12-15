@@ -275,6 +275,10 @@ internal object NovaCommand : Command() {
                                     literal("buried")
                                         .executes0(::toggleBuriedCulling)
                                 )
+                                .then(
+                                    literal("bounds")
+                                        .executes0(::toggleCullingBounds)
+                                )
                         )
                         .then(
                             literal("bench")
@@ -316,6 +320,16 @@ internal object NovaCommand : Command() {
                                 .then(
                                     literal("cleanup")
                                         .executes0 { ctx -> CullingBenchmark.cleanup(ctx.player) })
+                                .then(
+                                    literal("fps")
+                                        .then(
+                                            argument("fps", IntegerArgumentType.integer(0, 100_000))
+                                                .executes0 { ctx -> CullingBenchmark.submitFps(ctx.player, ctx["fps"]) }
+                                        )
+                                )
+                                .then(
+                                    literal("skip")
+                                        .executes0 { ctx -> CullingBenchmark.submitFps(ctx.player, null) })
                         )
                 )
         )
@@ -455,12 +469,12 @@ internal object NovaCommand : Command() {
                 ctx.source.sender.sendMessage(
                     Component.translatable(
                         "command.nova.reload_configs.success", NamedTextColor.GRAY,
-                    Component.text(reloadedConfigs.size),
-                    Component.join(
-                        JoinConfiguration.commas(true),
-                        reloadedConfigs.map { cfgId -> Component.text(cfgId.asString(), NamedTextColor.AQUA) }
-                    )
-                ))
+                        Component.text(reloadedConfigs.size),
+                        Component.join(
+                            JoinConfiguration.commas(true),
+                            reloadedConfigs.map { cfgId -> Component.text(cfgId.asString(), NamedTextColor.AQUA) }
+                        )
+                    ))
             } else {
                 ctx.source.sender.sendMessage(
                     Component.translatable(
@@ -972,21 +986,21 @@ internal object NovaCommand : Command() {
                             .appendNewline().indent(2)
                             .append(
                                 Component.translatable(
-                                "command.nova.show_network_node_info.bridge.supported_network_types",
-                                Component.join(
-                                    JoinConfiguration.commas(true),
-                                    state.getSupportedNetworkTypes(node)
-                                        .map { Component.text(it.key.asString(), NamedTextColor.AQUA) }
-                                )))
+                                    "command.nova.show_network_node_info.bridge.supported_network_types",
+                                    Component.join(
+                                        JoinConfiguration.commas(true),
+                                        state.getSupportedNetworkTypes(node)
+                                            .map { Component.text(it.key.asString(), NamedTextColor.AQUA) }
+                                    )))
                             .appendNewline().indent(2)
                             .append(
                                 Component.translatable(
-                                "command.nova.show_network_node_info.bridge.allowed_faces",
-                                Component.join(
-                                    JoinConfiguration.commas(true),
-                                    state.getBridgeFaces(node).map { Component.text(it.name, NamedTextColor.AQUA) }
-                                )
-                            ))
+                                    "command.nova.show_network_node_info.bridge.allowed_faces",
+                                    Component.join(
+                                        JoinConfiguration.commas(true),
+                                        state.getBridgeFaces(node).map { Component.text(it.name, NamedTextColor.AQUA) }
+                                    )
+                                ))
                             .appendNewline().indent(2)
                             .append(
                                 Component.translatable(
@@ -1162,6 +1176,8 @@ internal object NovaCommand : Command() {
             .append(flag(OcclusionCulling.sectionOcclusionEnabled))
             .append(Component.text(", radius=${OcclusionCulling.alwaysVisibleRadius}, buried=", NamedTextColor.GRAY))
             .append(flag(OcclusionCulling.buriedBlocksEnabled))
+            .append(Component.text(", bounds=", NamedTextColor.GRAY))
+            .append(flag(OcclusionCulling.tightBoundsEnabled))
 
         if (playerStats != null) {
             out.appendNewline()
@@ -1225,6 +1241,16 @@ internal object NovaCommand : Command() {
         ctx.source.sender.sendMessage(
             Component.text(
                 "Buried display-block culling: ${if (enabled) "ON" else "OFF"}",
+                if (enabled) NamedTextColor.GREEN else NamedTextColor.RED
+            )
+        )
+    }
+
+    private fun toggleCullingBounds(ctx: CommandContext<CommandSourceStack>) {
+        val enabled = OcclusionCulling.toggleTightBounds()
+        ctx.source.sender.sendMessage(
+            Component.text(
+                "Display-entity tight culling bounds: ${if (enabled) "ON (tight)" else "OFF (0x0)"}",
                 if (enabled) NamedTextColor.GREEN else NamedTextColor.RED
             )
         )

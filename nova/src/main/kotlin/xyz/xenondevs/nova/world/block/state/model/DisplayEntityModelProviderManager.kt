@@ -273,6 +273,13 @@ internal class DisplayEntityModelProviderManager private constructor(private val
             .forEach { it.metadata.isGlowing = enabled }
     }
 
+    fun updateCullingBounds(enabled: Boolean): Unit = submit {
+        entitiesByChunk.values.asSequence()
+            .flatMap { it.values }
+            .mapNotNull { it.entities }
+            .forEach { it.provider.updateCullingBounds(it.displayEntities, enabled) }
+    }
+
     fun loadFalling(
         id: Int,
         location: Location,
@@ -378,6 +385,10 @@ internal class DisplayEntityModelProviderManager private constructor(private val
         private var buriedCullingEnabled = true
 
         @Volatile
+        var tightBoundsEnabled = true
+            private set
+
+        @Volatile
         var colliderOutlinesEnabled = false
             set(value) {
                 field = value
@@ -449,6 +460,15 @@ internal class DisplayEntityModelProviderManager private constructor(private val
             for ([world, manager] in managers) {
                 manager.reevaluateAllBuriedStates(world.serverLevel)
             }
+        }
+
+        fun setTightBoundsEnabled(enabled: Boolean) {
+            if (tightBoundsEnabled == enabled)
+                return
+            tightBoundsEnabled = enabled
+            if (!ready)
+                return
+            managers.values.forEach { it.updateCullingBounds(enabled) }
         }
 
         fun load(block: Block, provider: DisplayEntityBlockModelProvider) {
